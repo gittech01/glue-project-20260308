@@ -1,0 +1,136 @@
+"""
+Processor Factory - Factory Pattern para criação de regras de negócio.
+
+Permite criar diferentes tipos de processadores de forma agnóstica,
+facilitando a adição de novas regras de negócio sem modificar código existente.
+"""
+import logging
+from typing import Dict, Type, Optional
+
+from utils.handlers.glue_handler import GlueDataHandler
+from utils.journey_controller import JourneyController
+from utils.config.settings import AppConfig
+from utils.core.base_processor import BaseBusinessProcessor
+
+
+logger = logging.getLogger(__name__)
+
+
+class ProcessorFactory:
+    """
+    Factory para criar instâncias de processadores de negócio.
+    
+    Implementa Factory Pattern:
+    - Centraliza a criação de objetos
+    - Permite adicionar novos tipos sem modificar código existente
+    - Facilita testes e manutenção
+    
+    Design Patterns aplicados:
+    - Factory: Cria objetos sem especificar a classe exata
+    - Registry: Mantém registro de processadores disponíveis
+    """
+    
+    # Registry de processadores disponíveis
+    _processors: Dict[str, Type[BaseBusinessProcessor]] = {}
+    
+    @classmethod
+    def register(cls, name: str, processor_class: Type[BaseBusinessProcessor]):
+        """
+        Registra um novo tipo de processador.
+        
+        Args:
+            name: Nome do processador (ex: 'data_processor', 'sales_analyzer')
+            processor_class: Classe do processador
+        """
+        if not issubclass(processor_class, BaseBusinessProcessor):
+            raise ValueError(f"{processor_class.__name__} deve herdar de BaseBusinessProcessor")
+        
+        cls._processors[name.lower()] = processor_class
+        logger.info(f"Processador '{name}' registrado: {processor_class.__name__}")
+    
+    @classmethod
+    def create(
+        cls,
+        processor_type: str,
+        glue_handler: GlueDataHandler,
+        journey_controller: JourneyController,
+        config: AppConfig
+    ) -> BaseBusinessProcessor:
+        """
+        Cria uma instância do processador especificado.
+        
+        Args:
+            processor_type: Tipo do processador (ex: 'data_processor', 'sales_analyzer')
+            glue_handler: Handler para operações Glue
+            journey_controller: Controller de jornada (usa DynamoDB apenas para métricas de jornada)
+            config: Configurações
+        
+        Returns:
+            Instância do processador
+        
+        Raises:
+            ValueError: Se o tipo de processador não estiver registrado
+        """
+        processor_type_lower = processor_type.lower()
+        
+        if processor_type_lower not in cls._processors:
+            available = ', '.join(cls._processors.keys())
+            raise ValueError(
+                f"Processador '{processor_type}' não encontrado. "
+                f"Processadores disponíveis: {available}"
+            )
+        
+        processor_class = cls._processors[processor_type_lower]
+        logger.info(f"Criando processador: {processor_class.__name__}")
+        
+        return processor_class(
+            glue_handler=glue_handler,
+            journey_controller=journey_controller,
+            config=config
+        )
+    
+    @classmethod
+    def list_available(cls) -> list:
+        """
+        Lista todos os processadores disponíveis.
+        
+        Returns:
+            Lista de nomes de processadores disponíveis
+        """
+        return list(cls._processors.keys())
+    
+    @classmethod
+    def is_registered(cls, processor_type: str) -> bool:
+        """
+        Verifica se um processador está registrado.
+        
+        Args:
+            processor_type: Tipo do processador
+        
+        Returns:
+            True se registrado, False caso contrário
+        """
+        return processor_type.lower() in cls._processors
+
+
+# Autoregistro de processadores (será feito quando módulos forem importados)
+def _auto_register_processors():
+    """Registra automaticamente os processadores disponíveis."""
+
+    try:
+        from utils.business.flexible_consolidation_processor import FlexibleConsolidationProcessor
+        ProcessorFactory.register("flexible_consolidation", FlexibleConsolidationProcessor)
+        ProcessorFactory.register("consolidacao_flexivel", FlexibleConsolidationProcessor) # Alias em português
+        ProcessorFactory.register("flexible", FlexibleConsolidationProcessor) # Alias curto
+    except ImportError as e:
+        logger.debug(f"FlexibleConsolidationProcessor não encontrado (opcional): {e}")
+    try:
+        from utils.business.gestao_carteiras_consolidada import GestaoCarteirasConsolidada
+        ProcessorFactory.register("gestao_carteiras_consolidada", GestaoCarteirasConsolidada)
+        ProcessorFactory.register("gestao_carteiras", GestaoCarteirasConsolidada)
+    except ImportError as e:
+        logger.debug(f"GestaoCarteirasConsolidada não encontrado (opcional): {e}")
+
+
+# Executar auto-registro ao importar o módulo
+_auto_register_processors()
